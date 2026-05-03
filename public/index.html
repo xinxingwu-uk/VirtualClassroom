@@ -1,0 +1,1098 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>3D Virtual Classroom</title>
+
+  <style>
+    html, body {
+      margin: 0;
+      overflow: hidden;
+      font-family: Arial, sans-serif;
+      background: #111827;
+    }
+
+    #ui {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      width: 360px;
+      background: rgba(255, 255, 255, 0.93);
+      padding: 14px;
+      border-radius: 14px;
+      z-index: 10;
+      box-shadow: 0 4px 24px rgba(0,0,0,0.35);
+    }
+
+    #status {
+      font-weight: bold;
+      color: #166534;
+      font-size: 18px;
+      margin-bottom: 8px;
+    }
+
+    button, input {
+      margin: 4px 0;
+      padding: 8px;
+      border-radius: 8px;
+      border: 1px solid #ccc;
+      font-size: 15px;
+    }
+
+    button {
+      background: #2563eb;
+      color: white;
+      cursor: pointer;
+    }
+
+    button:hover {
+      background: #1d4ed8;
+    }
+
+    #hideBtn {
+      background: #111827;
+      width: 100%;
+      margin-bottom: 10px;
+    }
+
+    #standBtn {
+      background: #dc2626;
+    }
+
+    #folderBtn {
+      background: #16a34a;
+    }
+
+    #folderNextBtn {
+      background: #15803d;
+    }
+
+    #showBtn {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      z-index: 20;
+      display: none;
+      background: #111827;
+      color: white;
+      padding: 10px 14px;
+      border-radius: 10px;
+      border: none;
+    }
+
+    #chatBox {
+      height: 110px;
+      overflow-y: auto;
+      background: #f1f5f9;
+      padding: 8px;
+      border-radius: 8px;
+      font-size: 13px;
+      margin-top: 8px;
+    }
+
+    #nameInput, #passwordInput, #chatInput {
+      width: 190px;
+    }
+
+    #fileInput {
+      width: 310px;
+      background: white;
+    }
+
+    .smallText {
+      font-size: 14px;
+      line-height: 1.35;
+    }
+
+    #revealOverlay {
+      position: absolute;
+      right: 20px;
+      top: 20px;
+      width: 70vw;
+      height: 78vh;
+      background: #111827;
+      border: 4px solid white;
+      border-radius: 16px;
+      z-index: 30;
+      display: none;
+      box-shadow: 0 8px 40px rgba(0,0,0,0.55);
+      overflow: hidden;
+    }
+
+    #revealTopBar {
+      height: 42px;
+      background: #111827;
+      color: white;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 12px;
+      font-size: 15px;
+    }
+
+    #revealFrame {
+      width: 100%;
+      height: calc(100% - 42px);
+      border: none;
+      background: white;
+    }
+
+    #closeRevealBtn {
+      background: #dc2626;
+      color: white;
+      border: none;
+      padding: 6px 10px;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+  </style>
+</head>
+
+<body>
+
+<div id="ui">
+  <button id="hideBtn" onclick="hidePanel()">Hide Panel</button>
+
+  <div id="status">Student Mode</div>
+
+  <input id="nameInput" placeholder="Your name">
+  <button onclick="changeName()">Set Name</button>
+
+  <hr>
+
+  <input id="passwordInput" type="password" placeholder="Instructor password">
+  <button onclick="becomeInstructor()">Become Instructor</button>
+
+  <hr>
+
+  <input id="fileInput" type="file" accept="image/*,video/*,.pdf,.html,.htm" multiple>
+  <br>
+  <button onclick="postFile()">Post Upload</button>
+  <button onclick="nextSlide()">Next Upload Slide</button>
+  <br>
+  <button id="folderBtn" onclick="loadFolderFiles()">Load Folder Files</button>
+  <button id="folderNextBtn" onclick="nextFolderFile()">Next Folder File</button>
+  <br>
+  <button id="standBtn" onclick="standUp()">Stand Up</button>
+
+  <hr>
+
+  <div class="smallText">
+    <strong>Controls:</strong><br>
+    WASD = move when standing<br>
+    Mouse drag = look around<br>
+    Click seat = sit<br>
+    Stand Up = move again<br>
+    Reveal.js: put .html in <strong>public/screen_files/</strong><br>
+    Instructor password: <strong>teacher123</strong>
+  </div>
+
+  <hr>
+
+  <div id="chatBox"></div>
+  <input id="chatInput" placeholder="Message">
+  <button onclick="sendChat()">Send</button>
+</div>
+
+<button id="showBtn" onclick="showPanel()">Show Panel</button>
+
+<div id="revealOverlay">
+  <div id="revealTopBar">
+    <span id="revealTitle">Reveal.js Slides</span>
+    <button id="closeRevealBtn" onclick="closeRevealOverlay()">Close Slides</button>
+  </div>
+  <iframe id="revealFrame"></iframe>
+</div>
+
+<script src="/socket.io/socket.io.js"></script>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+const socket = io();
+
+let scene;
+let camera;
+let renderer;
+let controls;
+let myId = null;
+
+let myAvatar;
+let avatars = {};
+let seats = [];
+let seatMap = {};
+let keys = {};
+let isSitting = false;
+
+let raycaster = new THREE.Raycaster();
+let mouse = new THREE.Vector2();
+
+let screenMesh;
+let screenCanvas;
+let screenContext;
+let screenTexture;
+
+let currentSlides = [];
+let currentSlideIndex = 0;
+
+let folderFiles = [];
+let folderFileIndex = 0;
+
+init3D();
+setupSocket();
+animate();
+
+function init3D() {
+  scene = new THREE.Scene();
+  scene.background = new THREE.Color(0xdbeafe);
+
+  camera = new THREE.PerspectiveCamera(
+    70,
+    window.innerWidth / window.innerHeight,
+    0.1,
+    1000
+  );
+
+  camera.position.set(0, 5, 12);
+
+  renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.domElement.setAttribute("tabindex", "0");
+  document.body.appendChild(renderer.domElement);
+  renderer.domElement.focus();
+
+  controls = new OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.08;
+  controls.enablePan = false;
+  controls.enableZoom = false;
+  controls.rotateSpeed = 0.6;
+  controls.maxPolarAngle = Math.PI / 2.05;
+  controls.target.set(0, 1.5, 0);
+  controls.update();
+
+  const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444444, 1.7);
+  scene.add(hemiLight);
+
+  const dirLight = new THREE.DirectionalLight(0xffffff, 1.2);
+  dirLight.position.set(5, 10, 5);
+  scene.add(dirLight);
+
+  createRoom();
+  createTeacherArea();
+  createScreen();
+  createSeats();
+
+  document.addEventListener("keydown", function(e) {
+    if (e.target.tagName === "INPUT") return;
+    if (e.target.tagName === "IFRAME") return;
+    keys[e.key.toLowerCase()] = true;
+  });
+
+  document.addEventListener("keyup", function(e) {
+    if (e.target.tagName === "INPUT") return;
+    if (e.target.tagName === "IFRAME") return;
+    keys[e.key.toLowerCase()] = false;
+  });
+
+  window.addEventListener("click", onMouseClick);
+
+  window.addEventListener("resize", function() {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+}
+
+function createRoom() {
+  const floor = new THREE.Mesh(
+    new THREE.BoxGeometry(30, 0.2, 25),
+    new THREE.MeshStandardMaterial({ color: 0xc7b299 })
+  );
+  floor.position.y = -0.1;
+  scene.add(floor);
+
+  const backWall = new THREE.Mesh(
+    new THREE.BoxGeometry(30, 11, 0.3),
+    new THREE.MeshStandardMaterial({ color: 0xf8fafc })
+  );
+  backWall.position.set(0, 5.5, -12.5);
+  scene.add(backWall);
+
+  const leftWall = new THREE.Mesh(
+    new THREE.BoxGeometry(0.3, 11, 25),
+    new THREE.MeshStandardMaterial({ color: 0xe5e7eb })
+  );
+  leftWall.position.set(-15, 5.5, 0);
+  scene.add(leftWall);
+
+  const rightWall = leftWall.clone();
+  rightWall.position.x = 15;
+  scene.add(rightWall);
+
+  const ceiling = new THREE.Mesh(
+    new THREE.BoxGeometry(30, 0.2, 25),
+    new THREE.MeshStandardMaterial({ color: 0xffffff })
+  );
+  ceiling.position.y = 11;
+  scene.add(ceiling);
+
+  const board = new THREE.Mesh(
+    new THREE.BoxGeometry(16, 8.8, 0.12),
+    new THREE.MeshStandardMaterial({ color: 0x14532d })
+  );
+  board.position.set(0, 5.3, -12.38);
+  scene.add(board);
+}
+
+function createTeacherArea() {
+  const desk = new THREE.Mesh(
+    new THREE.BoxGeometry(5, 1, 1.5),
+    new THREE.MeshStandardMaterial({ color: 0x8b5a2b })
+  );
+  desk.position.set(0, 0.5, -8);
+  scene.add(desk);
+
+  const teacher = new THREE.Group();
+
+  const body = new THREE.Mesh(
+    new THREE.CapsuleGeometry(0.45, 1.2, 8, 16),
+    new THREE.MeshStandardMaterial({ color: 0x2563eb })
+  );
+  body.position.y = 1.2;
+
+  const head = new THREE.Mesh(
+    new THREE.SphereGeometry(0.42, 32, 32),
+    new THREE.MeshStandardMaterial({ color: 0xffd7b5 })
+  );
+  head.position.y = 2.15;
+
+  const hair = new THREE.Mesh(
+    new THREE.SphereGeometry(0.44, 32, 32),
+    new THREE.MeshStandardMaterial({ color: 0x111111 })
+  );
+  hair.scale.set(1, 0.45, 1);
+  hair.position.y = 2.45;
+
+  const eye1 = new THREE.Mesh(
+    new THREE.SphereGeometry(0.045, 16, 16),
+    new THREE.MeshBasicMaterial({ color: 0x000000 })
+  );
+  eye1.position.set(-0.15, 2.2, 0.38);
+
+  const eye2 = eye1.clone();
+  eye2.position.x = 0.15;
+
+  const mouth = new THREE.Mesh(
+    new THREE.BoxGeometry(0.22, 0.035, 0.02),
+    new THREE.MeshBasicMaterial({ color: 0xff0000 })
+  );
+  mouth.position.set(0, 2.02, 0.4);
+
+  const arm1 = new THREE.Mesh(
+    new THREE.CapsuleGeometry(0.08, 0.8, 8, 16),
+    new THREE.MeshStandardMaterial({ color: 0xffd7b5 })
+  );
+  arm1.rotation.z = -0.7;
+  arm1.position.set(-0.55, 1.45, 0);
+
+  const arm2 = arm1.clone();
+  arm2.rotation.z = 0.7;
+  arm2.position.x = 0.55;
+
+  teacher.add(body);
+  teacher.add(head);
+  teacher.add(hair);
+  teacher.add(eye1);
+  teacher.add(eye2);
+  teacher.add(mouth);
+  teacher.add(arm1);
+  teacher.add(arm2);
+
+  teacher.position.set(0, 0, -8);
+  scene.add(teacher);
+}
+
+function createScreen() {
+  screenCanvas = document.createElement("canvas");
+  screenCanvas.width = 1920;
+  screenCanvas.height = 1080;
+  screenContext = screenCanvas.getContext("2d");
+
+  drawScreenText("Welcome to the 3D Classroom");
+
+  screenTexture = new THREE.CanvasTexture(screenCanvas);
+
+  screenMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(15, 8.4),
+    new THREE.MeshBasicMaterial({ map: screenTexture })
+  );
+
+  screenMesh.position.set(0, 5.3, -12.23);
+  scene.add(screenMesh);
+}
+
+function drawScreenText(text) {
+  screenContext.fillStyle = "#111827";
+  screenContext.fillRect(0, 0, screenCanvas.width, screenCanvas.height);
+
+  screenContext.fillStyle = "white";
+  screenContext.font = "72px Arial";
+  screenContext.textAlign = "center";
+  screenContext.fillText(text, screenCanvas.width / 2, screenCanvas.height / 2);
+
+  if (screenTexture) {
+    screenTexture.needsUpdate = true;
+  }
+}
+
+function drawScreenSubtitle(title, subtitle) {
+  screenContext.fillStyle = "#111827";
+  screenContext.fillRect(0, 0, screenCanvas.width, screenCanvas.height);
+
+  screenContext.fillStyle = "white";
+  screenContext.font = "72px Arial";
+  screenContext.textAlign = "center";
+  screenContext.fillText(title, screenCanvas.width / 2, screenCanvas.height / 2 - 60);
+
+  screenContext.font = "42px Arial";
+  screenContext.fillText(subtitle, screenCanvas.width / 2, screenCanvas.height / 2 + 40);
+
+  if (screenTexture) {
+    screenTexture.needsUpdate = true;
+  }
+}
+
+function createSeats() {
+  let id = 0;
+
+  for (let row = 0; row < 4; row++) {
+    for (let col = 0; col < 6; col++) {
+      const chair = new THREE.Group();
+
+      const seat = new THREE.Mesh(
+        new THREE.BoxGeometry(1.1, 0.25, 1.1),
+        new THREE.MeshStandardMaterial({ color: 0x2563eb })
+      );
+      seat.position.y = 0.55;
+
+      const back = new THREE.Mesh(
+        new THREE.BoxGeometry(1.1, 1, 0.22),
+        new THREE.MeshStandardMaterial({ color: 0x1e40af })
+      );
+      back.position.set(0, 1.05, 0.48);
+
+      const desk = new THREE.Mesh(
+        new THREE.BoxGeometry(1.4, 0.18, 0.8),
+        new THREE.MeshStandardMaterial({ color: 0x92400e })
+      );
+      desk.position.set(0, 0.95, -0.9);
+
+      chair.add(seat);
+      chair.add(back);
+      chair.add(desk);
+
+      chair.position.set(-5 + col * 2, 0, 5 - row * 2.1);
+      chair.userData.seatId = "seat_" + id;
+
+      scene.add(chair);
+      seats.push(chair);
+
+      id++;
+    }
+  }
+}
+
+function createAvatar(user) {
+  const group = new THREE.Group();
+
+  const body = new THREE.Mesh(
+    new THREE.CapsuleGeometry(0.35, 1, 8, 16),
+    new THREE.MeshStandardMaterial({ color: user.color || 0xff0000 })
+  );
+  body.position.y = 0.8;
+
+  const head = new THREE.Mesh(
+    new THREE.SphereGeometry(0.32, 32, 32),
+    new THREE.MeshStandardMaterial({ color: 0xffd7b5 })
+  );
+  head.position.y = 1.55;
+
+  const hair = new THREE.Mesh(
+    new THREE.SphereGeometry(0.32, 32, 32),
+    new THREE.MeshStandardMaterial({ color: 0x111111 })
+  );
+  hair.scale.set(1, 0.4, 1);
+  hair.position.y = 1.78;
+
+  group.add(body);
+  group.add(head);
+  group.add(hair);
+
+  group.userData.label = createLabel(user.name || "Student");
+  group.add(group.userData.label);
+
+  group.position.set(user.x, user.y, user.z);
+  scene.add(group);
+
+  avatars[user.id] = group;
+
+  if (user.id === myId) {
+    myAvatar = group;
+  }
+}
+
+function createLabel(name) {
+  const labelCanvas = document.createElement("canvas");
+  labelCanvas.width = 256;
+  labelCanvas.height = 64;
+
+  const ctx = labelCanvas.getContext("2d");
+  ctx.fillStyle = "rgba(255,255,255,0.85)";
+  ctx.fillRect(0, 0, 256, 64);
+  ctx.fillStyle = "black";
+  ctx.font = "28px Arial";
+  ctx.textAlign = "center";
+  ctx.fillText(name, 128, 40);
+
+  const labelTexture = new THREE.CanvasTexture(labelCanvas);
+
+  const label = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.8, 0.45),
+    new THREE.MeshBasicMaterial({ map: labelTexture, transparent: true })
+  );
+
+  label.position.y = 2.15;
+  return label;
+}
+
+function updateAvatarLabel(user) {
+  if (!avatars[user.id]) return;
+
+  const avatar = avatars[user.id];
+
+  if (avatar.userData.label) {
+    avatar.remove(avatar.userData.label);
+  }
+
+  avatar.userData.label = createLabel(user.name);
+  avatar.add(avatar.userData.label);
+}
+
+function setupSocket() {
+  socket.on("init", function(data) {
+    myId = data.id;
+
+    for (let id in data.users) {
+      createAvatar(data.users[id]);
+    }
+
+    seatMap = data.seats || {};
+    updateSeatColors();
+
+    if (data.users[myId]) {
+      isSitting = data.users[myId].seatId !== null;
+    }
+
+    if (data.instructorId === myId) {
+      document.getElementById("status").innerText = "Instructor Mode";
+    }
+
+    if (data.screenContent) {
+      loadScreenContent(data.screenContent);
+    }
+  });
+
+  socket.on("userJoined", function(user) {
+    createAvatar(user);
+  });
+
+  socket.on("nameChanged", function(user) {
+    updateAvatarLabel(user);
+  });
+
+  socket.on("userUpdated", function(user) {
+    if (avatars[user.id] && user.id !== myId) {
+      avatars[user.id].position.set(user.x, user.y, user.z);
+    }
+  });
+
+  socket.on("seatUpdated", function(data) {
+    seatMap = data.seats;
+    updateSeatColors();
+
+    if (data.users[myId]) {
+      isSitting = data.users[myId].seatId !== null;
+    }
+
+    for (let id in data.users) {
+      if (avatars[id]) {
+        avatars[id].position.set(
+          data.users[id].x,
+          data.users[id].y,
+          data.users[id].z
+        );
+      }
+    }
+  });
+
+  socket.on("screenContent", function(content) {
+    loadScreenContent(content);
+  });
+
+  socket.on("chat", function(data) {
+    const chatBox = document.getElementById("chatBox");
+    chatBox.innerHTML += "<div><strong>" + data.name + ":</strong> " + data.message + "</div>";
+    chatBox.scrollTop = chatBox.scrollHeight;
+  });
+
+  socket.on("instructorUpdated", function(data) {
+    if (data.instructorId === myId) {
+      document.getElementById("status").innerText = "Instructor Mode";
+    } else {
+      document.getElementById("status").innerText = "Student Mode";
+    }
+  });
+
+  socket.on("wrongPassword", function() {
+    alert("Wrong instructor password.");
+  });
+
+  socket.on("notInstructor", function() {
+    alert("Only the instructor can post content.");
+  });
+
+  socket.on("seatTaken", function() {
+    alert("This seat is already taken.");
+  });
+
+  socket.on("userLeft", function(data) {
+    if (avatars[data.id]) {
+      scene.remove(avatars[data.id]);
+      delete avatars[data.id];
+    }
+
+    seatMap = data.seats;
+    updateSeatColors();
+  });
+}
+
+function updateSeatColors() {
+  for (let i = 0; i < seats.length; i++) {
+    const seat = seats[i];
+    const id = seat.userData.seatId;
+    const isTaken = seatMap[id];
+
+    seat.children[0].material.color.set(isTaken ? 0xdc2626 : 0x2563eb);
+    seat.children[1].material.color.set(isTaken ? 0x991b1b : 0x1e40af);
+  }
+}
+
+function moveMe() {
+  if (!myAvatar) return;
+
+  if (isSitting) {
+    return;
+  }
+
+  const speed = 0.08;
+  let moved = false;
+
+  if (keys["w"]) {
+    myAvatar.position.z -= speed;
+    moved = true;
+  }
+
+  if (keys["s"]) {
+    myAvatar.position.z += speed;
+    moved = true;
+  }
+
+  if (keys["a"]) {
+    myAvatar.position.x -= speed;
+    moved = true;
+  }
+
+  if (keys["d"]) {
+    myAvatar.position.x += speed;
+    moved = true;
+  }
+
+  myAvatar.position.x = Math.max(-13.5, Math.min(13.5, myAvatar.position.x));
+  myAvatar.position.z = Math.max(-10, Math.min(10.5, myAvatar.position.z));
+  myAvatar.position.y = 1;
+
+  controls.target.set(
+    myAvatar.position.x,
+    myAvatar.position.y + 1,
+    myAvatar.position.z
+  );
+
+  if (moved) {
+    const cameraOffset = new THREE.Vector3(0, 4, 7);
+
+    camera.position.set(
+      myAvatar.position.x + cameraOffset.x,
+      myAvatar.position.y + cameraOffset.y,
+      myAvatar.position.z + cameraOffset.z
+    );
+
+    socket.emit("updateUser", {
+      x: myAvatar.position.x,
+      y: myAvatar.position.y,
+      z: myAvatar.position.z
+    });
+  }
+}
+
+function onMouseClick(event) {
+  if (event.target.closest("#ui")) return;
+  if (event.target.closest("#revealOverlay")) return;
+  if (event.target.id === "showBtn") return;
+
+  mouse.x = event.clientX / window.innerWidth * 2 - 1;
+  mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+
+  raycaster.setFromCamera(mouse, camera);
+
+  const hits = raycaster.intersectObjects(seats, true);
+
+  if (hits.length > 0) {
+    let obj = hits[0].object;
+
+    while (obj.parent && obj.userData.seatId === undefined) {
+      obj = obj.parent;
+    }
+
+    const seatId = obj.userData.seatId;
+
+    socket.emit("sit", {
+      seatId: seatId,
+      x: obj.position.x,
+      y: 1,
+      z: obj.position.z
+    });
+
+    refocusScene();
+  }
+}
+
+window.hidePanel = function() {
+  document.getElementById("ui").style.display = "none";
+  document.getElementById("showBtn").style.display = "block";
+  refocusScene();
+};
+
+window.showPanel = function() {
+  document.getElementById("ui").style.display = "block";
+  document.getElementById("showBtn").style.display = "none";
+  refocusScene();
+};
+
+function refocusScene() {
+  renderer.domElement.setAttribute("tabindex", "0");
+  renderer.domElement.focus();
+}
+
+window.changeName = function() {
+  const name = document.getElementById("nameInput").value.trim();
+
+  if (!name) {
+    alert("Please enter your name.");
+    return;
+  }
+
+  socket.emit("changeName", name);
+  refocusScene();
+};
+
+window.becomeInstructor = function() {
+  const password = document.getElementById("passwordInput").value;
+  socket.emit("becomeInstructor", password);
+  refocusScene();
+};
+
+window.standUp = function() {
+  isSitting = false;
+  socket.emit("standUp");
+  refocusScene();
+};
+
+window.postFile = function() {
+  const input = document.getElementById("fileInput");
+
+  if (!input.files || input.files.length === 0) {
+    alert("Please choose a file.");
+    return;
+  }
+
+  const files = Array.from(input.files);
+
+  if (files.length > 1) {
+    loadSlides(files);
+    refocusScene();
+    return;
+  }
+
+  const file = files[0];
+  const reader = new FileReader();
+
+  reader.onload = function(e) {
+    let type = "unknown";
+
+    if (file.type.startsWith("image/")) type = "image";
+    if (file.type.startsWith("video/")) type = "video";
+    if (file.type === "application/pdf") type = "pdf";
+    if (file.name.endsWith(".html") || file.name.endsWith(".htm")) type = "reveal";
+
+    socket.emit("screenContent", {
+      type: type,
+      name: file.name,
+      data: e.target.result
+    });
+  };
+
+  reader.readAsDataURL(file);
+  refocusScene();
+};
+
+function loadSlides(files) {
+  currentSlides = [];
+  currentSlideIndex = 0;
+
+  let imageFiles = files.filter(function(file) {
+    return file.type.startsWith("image/");
+  });
+
+  if (imageFiles.length === 0) {
+    alert("Slides currently support multiple image files.");
+    return;
+  }
+
+  let loaded = 0;
+
+  imageFiles.forEach(function(file) {
+    const reader = new FileReader();
+
+    reader.onload = function(e) {
+      currentSlides.push(e.target.result);
+      loaded++;
+
+      if (loaded === imageFiles.length) {
+        socket.emit("screenContent", {
+          type: "slides",
+          slides: currentSlides,
+          index: 0
+        });
+      }
+    };
+
+    reader.readAsDataURL(file);
+  });
+}
+
+window.nextSlide = function() {
+  if (currentSlides.length === 0) {
+    alert("Please upload multiple image files as slides first.");
+    return;
+  }
+
+  currentSlideIndex++;
+
+  if (currentSlideIndex >= currentSlides.length) {
+    currentSlideIndex = 0;
+  }
+
+  socket.emit("screenContent", {
+    type: "slides",
+    slides: currentSlides,
+    index: currentSlideIndex
+  });
+
+  refocusScene();
+};
+
+window.loadFolderFiles = async function() {
+  const response = await fetch("/api/screen-files");
+  folderFiles = await response.json();
+  folderFileIndex = 0;
+
+  if (folderFiles.length === 0) {
+    alert("No files found in public/screen_files.");
+    return;
+  }
+
+  socket.emit("screenContent", {
+    type: "folderFile",
+    file: folderFiles[folderFileIndex],
+    index: folderFileIndex,
+    total: folderFiles.length
+  });
+
+  refocusScene();
+};
+
+window.nextFolderFile = function() {
+  if (folderFiles.length === 0) {
+    alert("Please click Load Folder Files first.");
+    return;
+  }
+
+  folderFileIndex++;
+
+  if (folderFileIndex >= folderFiles.length) {
+    folderFileIndex = 0;
+  }
+
+  socket.emit("screenContent", {
+    type: "folderFile",
+    file: folderFiles[folderFileIndex],
+    index: folderFileIndex,
+    total: folderFiles.length
+  });
+
+  refocusScene();
+};
+
+function loadScreenContent(content) {
+  closeRevealOverlayOnly();
+
+  if (content.type === "image") {
+    drawImageToScreen(content.data);
+  }
+
+  if (content.type === "video") {
+    drawVideoToScreen(content.data);
+  }
+
+  if (content.type === "pdf") {
+    drawScreenText("PDF uploaded: " + content.name);
+  }
+
+  if (content.type === "slides") {
+    currentSlides = content.slides;
+    currentSlideIndex = content.index || 0;
+    drawImageToScreen(currentSlides[currentSlideIndex]);
+  }
+
+  if (content.type === "reveal") {
+    drawScreenSubtitle("Reveal.js Slides", "Interactive slides opened on the right side");
+    openRevealOverlay(content.data, content.name || "Reveal.js Slides");
+  }
+
+  if (content.type === "folderFile") {
+    const file = content.file;
+
+    if (file.type === "image") {
+      drawImageToScreen(file.url);
+    }
+
+    if (file.type === "video") {
+      drawVideoToScreen(file.url);
+    }
+
+    if (file.type === "pdf") {
+      drawScreenText("PDF file: " + file.name);
+    }
+
+    if (file.type === "reveal") {
+      drawScreenSubtitle("Reveal.js Slides", "Use the interactive slide window on the right");
+      openRevealOverlay(file.url, file.name);
+    }
+  }
+}
+
+function drawImageToScreen(dataUrl) {
+  const img = new Image();
+
+  img.onload = function() {
+    screenContext.fillStyle = "#111827";
+    screenContext.fillRect(0, 0, screenCanvas.width, screenCanvas.height);
+    screenContext.drawImage(img, 0, 0, screenCanvas.width, screenCanvas.height);
+    screenTexture.needsUpdate = true;
+  };
+
+  img.src = dataUrl;
+}
+
+function drawVideoToScreen(dataUrl) {
+  const video = document.createElement("video");
+  video.src = dataUrl;
+  video.loop = true;
+  video.muted = true;
+  video.playsInline = true;
+  video.play();
+
+  function updateVideo() {
+    if (video.readyState >= 2) {
+      screenContext.drawImage(video, 0, 0, screenCanvas.width, screenCanvas.height);
+      screenTexture.needsUpdate = true;
+    }
+
+    requestAnimationFrame(updateVideo);
+  }
+
+  updateVideo();
+}
+
+function openRevealOverlay(url, title) {
+  const overlay = document.getElementById("revealOverlay");
+  const frame = document.getElementById("revealFrame");
+  const titleBox = document.getElementById("revealTitle");
+
+  titleBox.innerText = title;
+  frame.src = url;
+  overlay.style.display = "block";
+}
+
+function closeRevealOverlayOnly() {
+  const overlay = document.getElementById("revealOverlay");
+  const frame = document.getElementById("revealFrame");
+
+  overlay.style.display = "none";
+  frame.src = "";
+}
+
+window.closeRevealOverlay = function() {
+  closeRevealOverlayOnly();
+  refocusScene();
+};
+
+window.sendChat = function() {
+  const input = document.getElementById("chatInput");
+  const message = input.value.trim();
+
+  if (!message) return;
+
+  socket.emit("chat", message);
+  input.value = "";
+  refocusScene();
+};
+
+function animate() {
+  requestAnimationFrame(animate);
+
+  moveMe();
+
+  for (let id in avatars) {
+    if (avatars[id].userData.label) {
+      avatars[id].userData.label.lookAt(camera.position);
+    }
+  }
+
+  controls.update();
+  renderer.render(scene, camera);
+}
+</script>
+
+</body>
+</html>
